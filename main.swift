@@ -27,7 +27,7 @@ struct Badge {
  return true
  }
  mutating func read(_ w:NSRunningApplication)->Int?{
- guard AXIsProcessTrusted(),let url=w.bundleURL else{reason="权限或路径";return nil}
+ guard let url=w.bundleURL else{reason="权限或路径";return nil}
  if icon==nil{
  guard let dock=running("com.apple.dock") else{reason="未找到程序坞";return nil}
  var diagnostic="没有匹配图标"
@@ -152,14 +152,14 @@ class Helper:NSObject,NSMenuDelegate {
  var preferDock:Bool{!prefs.bool(forKey:"notificationsOnly")}
  @objc func dockMode(){
  prefs.set(false,forKey:"notificationsOnly")
- if !AXIsProcessTrusted(){_ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)}
+ if !usingDock{NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)}
  pending=false;badge=Badge();tick()
  }
  @objc func notifications(){prefs.set(true,forKey:"notificationsOnly");pending=false;tick()}
  var monitor=Monitor(),lastEvent="暂无触发记录"
  func start(){
  NotificationCenter.default.addObserver(forName:NSApplication.willTerminateNotification,object:nil,queue:.main){[weak self] _ in self?.monitor.stop()}
- if preferDock && !AXIsProcessTrusted(){dockMode()}
+
  item.button?.image=menuIcon()
  item.menu=menu;menu.delegate=self
  if !prefs.bool(forKey:"initialized"){
@@ -174,7 +174,7 @@ class Helper:NSObject,NSMenuDelegate {
  func add(_ name:String,_ action:Selector?=nil,_ on:Bool=false){
  let i=m.addItem(withTitle:name,action:action,keyEquivalent:"");i.target=self;i.state=on ? .on:.off
  }
- add("微信消息提醒 2.1");add(status);add(lastEvent)
+ add("微信消息提醒 2.2");add(status);add(lastEvent)
  m.addItem(.separator())
  add(source)
  add("优先监测程序坞角标",#selector(dockMode),preferDock)
@@ -243,7 +243,7 @@ class Helper:NSObject,NSMenuDelegate {
  if badge.floor==nil{pending=false}
  }else{
  if usingDock{monitor=Monitor();pending=false;usingDock=false;badge=Badge()}
- source=preferDock ? (AXIsProcessTrusted() ? badge.reason+" · 通知中心备用":"需辅助功能权限 · 通知中心备用"):"通知中心"
+ source=preferDock ? badge.reason+" · 通知中心备用":"通知中心"
  changed=monitor.poll()
  guard monitor.ready || changed || pending else{status=monitor.failure;pending=false;return}
  }
