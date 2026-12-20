@@ -3,12 +3,12 @@ import ServiceManagement
 let prefs = UserDefaults.standard
 let id = "com.tencent.xinWeChat"
 func running(_ key:String)->NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier:key).first }
-let predicate = #"process == "NotificationCenter" AND category == "banner" AND eventMessage CONTAINS "displaying as banner" AND eventMessage CONTAINS "com.tencent.xinWeChat""#
+let predicate = #"process == "NotificationCenter" AND category == "application" AND (eventMessage BEGINSWITH "addAction: delivered for com.tencent.xinWeChat:" OR eventMessage BEGINSWITH "addAction: addDelivered for com.tencent.xinWeChat:")"#
 func matches(_ line:String)->Bool{
  guard let obj=try? JSONSerialization.jsonObject(with:Data(line.utf8)) as? [String:Any],
  let path=obj["processImagePath"] as? String,path.hasSuffix("/NotificationCenter"),
- obj["category"] as? String=="banner",let message=obj["eventMessage"] as? String else{return false}
- return message.contains("displaying as banner") && message.range(of:#"\bcom\.tencent\.xinWeChat(?![\w.])"#,options:.regularExpression) != nil
+ obj["category"] as? String=="application",let message=obj["eventMessage"] as? String else{return false}
+ return ["delivered","addDelivered"].contains{message.hasPrefix("addAction: "+$0+" for "+id+":")}
 }
 class Monitor {
  var newest=mach_absolute_time()
@@ -81,10 +81,13 @@ func fullscreen(_ pid:pid_t)->Bool{
 }
 func quiet(_ start:Int,_ end:Int,_ now:Int)->Bool { start>end ? now>=start || now<end : now>=start && now<end }
 if CommandLine.arguments.contains("--test"){
- let sample = #"{"processImagePath":"/test/NotificationCenter","category":"banner","eventMessage":"[com.tencent.xinWeChat] displaying as banner"}"#
+ let sample = #"{"processImagePath":"/test/NotificationCenter","category":"application","eventMessage":"addAction: delivered for com.tencent.xinWeChat:42"}"#
  precondition(matches(sample) && !matches(predicate) && !matches("Filtering the log data using "+predicate))
  for replacement in ["com.other.app","com.tencent.xinWeChat.test"]{precondition(!matches(sample.replacingOccurrences(of:id,with:replacement)))}
- precondition(!matches(sample.replacingOccurrences(of:"displaying",with:"dismissed")))
+ precondition(matches(sample.replacingOccurrences(of:"delivered",with:"addDelivered")))
+ for action in ["present","removeDelivered","removeDisplayed"]{precondition(!matches(sample.replacingOccurrences(of:"delivered",with:action)))}
+ precondition(!matches(sample.replacingOccurrences(of:"addAction:",with:"_handleAction:")))
+ precondition(!matches(sample.replacingOccurrences(of:"NotificationCenter",with:"Other")))
  precondition(quiet(1380,420,10) && !quiet(1380,420,420) && quiet(60,120,60))
  print("OK");exit(0)
 }
@@ -112,7 +115,7 @@ class Helper:NSObject,NSMenuDelegate {
  func add(_ name:String,_ action:Selector?=nil,_ on:Bool=false){
  let i=m.addItem(withTitle:name,action:action,keyEquivalent:"");i.target=self;i.state=on ? .on:.off
  }
- add("微信消息提醒 1.8");add(status);add(lastEvent)
+ add("微信消息提醒 1.9");add(status);add(lastEvent)
  m.addItem(.separator())
  add("智能弹出",#selector(smart),!prefs.bool(forKey:"force"));add("强制弹出",#selector(force),prefs.bool(forKey:"force"))
  add(paused ? "恢复提醒":"暂停提醒",#selector(pause))
@@ -128,7 +131,7 @@ class Helper:NSObject,NSMenuDelegate {
  @objc func check(){
  tick()
  let v=running(id)?.bundleURL.flatMap{Bundle(url:$0)?.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String} ?? "未运行"
- alert("微信 "+v+" · "+ProcessInfo.processInfo.operatingSystemVersionString+"\n"+status+"\n登录启动："+(SMAppService.mainApp.status == .enabled ? "已开启":"未开启")+"\n仅监测微信横幅，无需开启声音。")
+ alert("微信 "+v+" · "+ProcessInfo.processInfo.operatingSystemVersionString+"\n"+status+"\n登录启动："+(SMAppService.mainApp.status == .enabled ? "已开启":"未开启")+"\n监测通知中心的微信投递记录，无需横幅或声音。")
  }
  func minutes(_ s:String)->[Int]?{
  let p=s.components(separatedBy:"-")
@@ -169,13 +172,13 @@ class Helper:NSObject,NSMenuDelegate {
  defer{item.button?.toolTip="微信消息提醒 · "+status+" · "+lastEvent;item.button?.title=paused ? "Ⅱ":""}
  guard running(id) != nil else{status="微信未运行";monitor.signal=false;pending=false;return}
  let changed=monitor.poll()
- if changed{lastEvent="检测到横幅 "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.medium)}
+ if changed{lastEvent="收到微信通知 "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.medium)}
  guard monitor.ready || changed || pending else{status=monitor.failure;pending=false;return}
  if paused{status="已暂停";pending=false;return}
  if let s=prefs.string(forKey:"hours"),let t=minutes(s){
  let c=Calendar.current
  if quiet(t[0],t[1],c.component(.hour,from:Date())*60+c.component(.minute,from:Date())){status="免打扰中";pending=false;return}}
- status="正在监听微信通知横幅"
+ status="正在监听通知中心的微信投递"
  if changed{pending=true;until=Date().addingTimeInterval(120)}
  guard pending,Date()<until else{pending=false;return}
  if !prefs.bool(forKey:"force"){
