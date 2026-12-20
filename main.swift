@@ -160,7 +160,7 @@ class Helper:NSObject,NSMenuDelegate {
  func start(){
  NotificationCenter.default.addObserver(forName:NSApplication.willTerminateNotification,object:nil,queue:.main){[weak self] _ in self?.monitor.stop()}
  if preferDock && !AXIsProcessTrusted(){dockMode()}
- item.button?.image=NSImage(systemSymbolName:"bubble.left.and.exclamationmark.bubble.right",accessibilityDescription:"微信消息提醒") ?? NSImage(systemSymbolName:"bell",accessibilityDescription:"微信消息提醒")
+ item.button?.image=menuIcon()
  item.menu=menu;menu.delegate=self
  if !prefs.bool(forKey:"initialized"){
  do {try SMAppService.mainApp.register();prefs.set(true,forKey:"initialized")}catch {alert("登录启动设置失败，请在菜单里重试。")}
@@ -174,7 +174,7 @@ class Helper:NSObject,NSMenuDelegate {
  func add(_ name:String,_ action:Selector?=nil,_ on:Bool=false){
  let i=m.addItem(withTitle:name,action:action,keyEquivalent:"");i.target=self;i.state=on ? .on:.off
  }
- add("微信消息提醒 2.0");add(status);add(lastEvent)
+ add("微信消息提醒 2.1");add(status);add(lastEvent)
  m.addItem(.separator())
  add(source)
  add("优先监测程序坞角标",#selector(dockMode),preferDock)
