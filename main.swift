@@ -10,6 +10,51 @@ func matches(_ line:String)->Bool{
  obj["category"] as? String=="application",let message=obj["eventMessage"] as? String else{return false}
  return ["delivered","addDelivered"].contains{message.hasPrefix("addAction: "+$0+" for "+id+":")}
 }
+func badgeNumber(_ s:String)->Int? {
+ let digits=s.filter{$0.isNumber}
+ return s.isEmpty ? 0 : Int(digits)
+}
+struct Badge {
+ var reason="查找微信图标"
+ var icon:AXUIElement?
+ var previous:Int?
+ var floor:Int?
+ mutating func update(_ n:Int)->Bool{
+ defer{previous=n}
+ if let f=floor,n<=f{floor=nil}
+ guard let old=previous,n>old else{return false}
+ floor=min(floor ?? old,old)
+ return true
+ }
+ mutating func read(_ w:NSRunningApplication)->Int?{
+ guard AXIsProcessTrusted(),let url=w.bundleURL else{reason="权限或路径";return nil}
+ if icon==nil{
+ guard let dock=running("com.apple.dock") else{reason="未找到程序坞";return nil}
+ var diagnostic="没有匹配图标"
+ func children(_ e:AXUIElement)->[AXUIElement]{
+ var v:CFTypeRef?
+ let result=AXUIElementCopyAttributeValue(e,"AXChildren" as CFString,&v)
+ if result != .success{diagnostic=result == .apiDisabled ? "请重新授权辅助功能":"程序坞访问 "+String(result.rawValue)}
+ return v as? [AXUIElement] ?? []
+ }
+ for l in children(AXUIElementCreateApplication(dock.processIdentifier)){
+ for e in children(l){
+ var v:CFTypeRef?
+ if AXUIElementCopyAttributeValue(e,"AXURL" as CFString,&v) == .success,(v as? URL)?.path==url.path{icon=e;break}
+ }
+ if icon != nil{break}
+ }
+ if icon==nil{reason=diagnostic}
+ }
+ guard let e=icon else{return nil}
+ var v:CFTypeRef?
+ let err=AXUIElementCopyAttributeValue(e,"AXStatusLabel" as CFString,&v)
+ if err == .noValue{return 0}
+ guard err == .success,let s=v as? String else{reason="读取角标 "+String(err.rawValue);icon=nil;return nil}
+ reason="非数字角标"
+ return badgeNumber(s)
+ }
+}
 class Monitor {
  var newest=mach_absolute_time()
  var nextCheck=Date.distantPast,checking=false
@@ -89,6 +134,11 @@ if CommandLine.arguments.contains("--test"){
  precondition(!matches(sample.replacingOccurrences(of:"addAction:",with:"_handleAction:")))
  precondition(!matches(sample.replacingOccurrences(of:"NotificationCenter",with:"Other")))
  precondition(quiet(1380,420,10) && !quiet(1380,420,420) && quiet(60,120,60))
+ var b=Badge()
+ precondition(!b.update(4) && !b.update(4) && !b.update(1))
+ precondition(b.update(2) && b.update(3) && !b.update(1) && b.floor==nil)
+ precondition(!b.update(0) && b.update(1) && !b.update(0) && b.floor==nil)
+ precondition(badgeNumber("12")==12 && badgeNumber("")==0 && badgeNumber("•")==nil)
  print("OK");exit(0)
 }
 let app = NSApplication.shared
@@ -97,10 +147,19 @@ class Helper:NSObject,NSMenuDelegate {
  let menu=NSMenu()
  var pending=false, status="正在检查", paused=false
  var until=Date.distantPast
+ var badge=Badge(),usingDock=false
+ var source="正在检测"
+ var preferDock:Bool{!prefs.bool(forKey:"notificationsOnly")}
+ @objc func dockMode(){
+ prefs.set(false,forKey:"notificationsOnly")
+ if !AXIsProcessTrusted(){_ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)}
+ pending=false;badge=Badge();tick()
+ }
+ @objc func notifications(){prefs.set(true,forKey:"notificationsOnly");pending=false;tick()}
  var monitor=Monitor(),lastEvent="暂无触发记录"
  func start(){
  NotificationCenter.default.addObserver(forName:NSApplication.willTerminateNotification,object:nil,queue:.main){[weak self] _ in self?.monitor.stop()}
- monitor.start()
+ if preferDock && !AXIsProcessTrusted(){dockMode()}
  item.button?.image=NSImage(systemSymbolName:"bubble.left.and.exclamationmark.bubble.right",accessibilityDescription:"微信消息提醒") ?? NSImage(systemSymbolName:"bell",accessibilityDescription:"微信消息提醒")
  item.menu=menu;menu.delegate=self
  if !prefs.bool(forKey:"initialized"){
@@ -115,7 +174,11 @@ class Helper:NSObject,NSMenuDelegate {
  func add(_ name:String,_ action:Selector?=nil,_ on:Bool=false){
  let i=m.addItem(withTitle:name,action:action,keyEquivalent:"");i.target=self;i.state=on ? .on:.off
  }
- add("微信消息提醒 1.9");add(status);add(lastEvent)
+ add("微信消息提醒 2.0");add(status);add(lastEvent)
+ m.addItem(.separator())
+ add(source)
+ add("优先监测程序坞角标",#selector(dockMode),preferDock)
+ add("仅监测通知中心",#selector(notifications),!preferDock)
  m.addItem(.separator())
  add("智能弹出",#selector(smart),!prefs.bool(forKey:"force"));add("强制弹出",#selector(force),prefs.bool(forKey:"force"))
  add(paused ? "恢复提醒":"暂停提醒",#selector(pause))
@@ -131,7 +194,7 @@ class Helper:NSObject,NSMenuDelegate {
  @objc func check(){
  tick()
  let v=running(id)?.bundleURL.flatMap{Bundle(url:$0)?.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String} ?? "未运行"
- alert("微信 "+v+" · "+ProcessInfo.processInfo.operatingSystemVersionString+"\n"+status+"\n登录启动："+(SMAppService.mainApp.status == .enabled ? "已开启":"未开启")+"\n监测通知中心的微信投递记录，无需横幅或声音。")
+ alert("微信 "+v+" · "+ProcessInfo.processInfo.operatingSystemVersionString+"\n"+status+"\n登录启动："+(SMAppService.mainApp.status == .enabled ? "已开启":"未开启")+"\n"+source+"")
  }
  func minutes(_ s:String)->[Int]?{
  let p=s.components(separatedBy:"-")
@@ -170,15 +233,26 @@ class Helper:NSObject,NSMenuDelegate {
  }
  func tick(){
  defer{item.button?.toolTip="微信消息提醒 · "+status+" · "+lastEvent;item.button?.title=paused ? "Ⅱ":""}
- guard running(id) != nil else{status="微信未运行";monitor.signal=false;pending=false;return}
- let changed=monitor.poll()
- if changed{lastEvent="收到微信通知 "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.medium)}
+ guard let chat=running(id) else{status="微信未运行";source=status;monitor.signal=false;pending=false;badge=Badge();return}
+ if !pending{badge.floor=nil}
+ let changed:Bool
+ if preferDock,let n=badge.read(chat){
+ if !usingDock{monitor.stop();pending=false;usingDock=true}
+ source="程序坞 · 微信角标 "+String(n)
+ changed=badge.update(n)
+ if badge.floor==nil{pending=false}
+ }else{
+ if usingDock{monitor=Monitor();pending=false;usingDock=false;badge=Badge()}
+ source=preferDock ? (AXIsProcessTrusted() ? badge.reason+" · 通知中心备用":"需辅助功能权限 · 通知中心备用"):"通知中心"
+ changed=monitor.poll()
  guard monitor.ready || changed || pending else{status=monitor.failure;pending=false;return}
+ }
+ if changed{lastEvent=(usingDock ? "角标增加 ":"收到微信通知 ")+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.medium)}
  if paused{status="已暂停";pending=false;return}
  if let s=prefs.string(forKey:"hours"),let t=minutes(s){
  let c=Calendar.current
  if quiet(t[0],t[1],c.component(.hour,from:Date())*60+c.component(.minute,from:Date())){status="免打扰中";pending=false;return}}
- status="正在监听通知中心的微信投递"
+ status="正在监听 · "+source
  if changed{pending=true;until=Date().addingTimeInterval(120)}
  guard pending,Date()<until else{pending=false;return}
  if !prefs.bool(forKey:"force"){
