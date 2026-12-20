@@ -1,4 +1,6 @@
-# 微信消息提醒 2.0
+# 微信消息提醒 2.1
+
+2.1 统一了应用与菜单栏的双气泡提醒图标。
 
 默认监测 Mac 程序坞里的微信数字角标。数字增加时尝试唤起微信，即使通知中心没有横幅。保留智能弹出和最小化恢复。
 
@@ -9,7 +11,7 @@
 从仓库首页选择 Code → Download ZIP，解压项目后，在项目目录打开终端，执行以下命令还原并校验安装包。校验显示 OK 后再继续。
 
 ```sh
-base64 -D -i WeChatAlert-2.0.zip.b64 -o WeChatAlert-2.0.zip
+base64 -D -i WeChatAlert-2.1.zip.b64 -o WeChatAlert-2.1.zip
 tail -n 1 README.md | shasum -a 256 -c -
 ```
 
@@ -34,4 +36,4 @@ tail -n 1 README.md | shasum -a 256 -c -
 
 ## 安装包 SHA-256
 
-5e186c61abe77a7a436c4fd04afce260f214b8ba1c0616745dbe84855bc567a1  WeChatAlert-2.0.zip
+54453fc1c4cb9a609d7c518404308a0159f1ba12cd8116a04d9db4765f5da950  WeChatAlert-2.1.zip
