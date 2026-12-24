@@ -142,7 +142,8 @@ if CommandLine.arguments.contains("--test"){
  print("OK");exit(0)
 }
 let app = NSApplication.shared
-class Helper:NSObject,NSMenuDelegate {
+class Helper:NSObject,NSMenuDelegate,NSApplicationDelegate {
+ var panel:Preferences?
  let item=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
  let menu=NSMenu()
  var pending=false, status="正在检查", paused=false
@@ -160,10 +161,11 @@ class Helper:NSObject,NSMenuDelegate {
  func start(){
  NotificationCenter.default.addObserver(forName:NSApplication.willTerminateNotification,object:nil,queue:.main){[weak self] _ in self?.monitor.stop()}
 
+ item.isVisible=prefs.bool(forKey:"showIcon")
  item.button?.image=menuIcon()
  item.menu=menu;menu.delegate=self
- if !prefs.bool(forKey:"initialized"){
- do {try SMAppService.mainApp.register();prefs.set(true,forKey:"initialized")}catch {alert("登录启动设置失败，请在菜单里重试。")}
+ if !prefs.bool(forKey:"background23"){
+ do {if SMAppService.mainApp.status == .notRegistered {try SMAppService.mainApp.register()};prefs.set(true,forKey:"background23")}catch {lastEvent="请在设置中检查登录启动"}
  }
  tick()
  Timer.scheduledTimer(withTimeInterval:0.5,repeats:true){[weak self] _ in self?.tick()}
@@ -174,7 +176,7 @@ class Helper:NSObject,NSMenuDelegate {
  func add(_ name:String,_ action:Selector?=nil,_ on:Bool=false){
  let i=m.addItem(withTitle:name,action:action,keyEquivalent:"");i.target=self;i.state=on ? .on:.off
  }
- add("微信消息提醒 2.2");add(status);add(lastEvent)
+ add("微信消息提醒 2.3");add(status);add(lastEvent);add("设置…",#selector(settings))
  m.addItem(.separator())
  add(source)
  add("优先监测程序坞角标",#selector(dockMode),preferDock)
@@ -190,7 +192,7 @@ class Helper:NSObject,NSMenuDelegate {
  @objc func smart(){prefs.set(false,forKey:"force")}
  @objc func force(){prefs.set(true,forKey:"force")}
  @objc func pause(){paused.toggle();pending=false;tick()}
- @objc func login(){do{if SMAppService.mainApp.status == .enabled {try SMAppService.mainApp.unregister()}else{try SMAppService.mainApp.register()}}catch{alert(error.localizedDescription)}}
+ @objc func login(){if SMAppService.mainApp.status == .requiresApproval{SMAppService.openSystemSettingsLoginItems();return};do{if SMAppService.mainApp.status == .enabled {try SMAppService.mainApp.unregister()}else{try SMAppService.mainApp.register()}}catch{alert(error.localizedDescription)}}
  @objc func check(){
  tick()
  let v=running(id)?.bundleURL.flatMap{Bundle(url:$0)?.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String} ?? "未运行"
@@ -232,7 +234,7 @@ class Helper:NSObject,NSMenuDelegate {
  }}
  }
  func tick(){
- defer{item.button?.toolTip="微信消息提醒 · "+status+" · "+lastEvent;item.button?.title=paused ? "Ⅱ":""}
+ defer{if panel?.isVisible == true{panel?.refresh()};item.button?.toolTip="微信消息提醒 · "+status+" · "+lastEvent;item.button?.title=paused ? "Ⅱ":""}
  guard let chat=running(id) else{status="微信未运行";source=status;monitor.signal=false;pending=false;badge=Badge();return}
  if !pending{badge.floor=nil}
  let changed:Bool
@@ -267,5 +269,5 @@ class Helper:NSObject,NSMenuDelegate {
 }
 let helper=Helper()
 app.setActivationPolicy(.accessory)
-helper.start()
+app.delegate=helper
 app.run()
